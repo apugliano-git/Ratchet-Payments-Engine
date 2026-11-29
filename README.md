@@ -1,33 +1,36 @@
 # Ratchet Payments Engine
 
-Cuando dos personas intentan reservar la última unidad, el backend tiene que decidir quién la retiene, devolverla al vencer y registrar la confirmación aunque falle la mensajería. Ratchet explora ese problema con reservas temporales de inventario limitado.
+Ratchet is a Java 21 and Spring Boot backend for reserving limited inventory. When two requests compete for the last unit, Ratchet records which one gets the hold and returns expired holds to stock. A transactional outbox records reservation events in PostgreSQL so publication can be retried if the broker is unavailable.
 
-Implementé el ciclo de vida del hold, el control concurrente de stock en PostgreSQL, el outbox transaccional y la deduplicación de confirmaciones. Spring Security valida JWT emitidos por [Cypher](https://github.com/apugliano-git/Cypher-Auth-Service). Redpanda transporta los eventos y el consumidor de Ratchet registra las confirmaciones recibidas.
+I built the hold lifecycle, optimistic locking and retries for stock updates, the outbox publisher, and deduplication for payment receipts and confirmation events. [Cypher](https://github.com/apugliano-git/Cypher-Auth-Service) issues JWTs, Spring Security verifies them, and Redpanda carries the events over the Kafka protocol.
 
-| Qué revisar | Implementación | Prueba |
+## Start here
+
+| Engineering decision | Implementation | Verification |
 | --- | --- | --- |
-| Dos solicitudes compiten por la última unidad | [HoldService](reservation-service/src/main/java/com/ratchet/reservation/service/HoldService.java) | [HoldServiceConcurrencyTest](reservation-service/src/test/java/com/ratchet/reservation/HoldServiceConcurrencyTest.java) |
-| La confirmación persiste un evento que se publica después | [OutboxPublisherScheduler](reservation-service/src/main/java/com/ratchet/reservation/scheduler/OutboxPublisherScheduler.java) | [OutboxIntegrationTest](reservation-service/src/test/java/com/ratchet/reservation/outbox/OutboxIntegrationTest.java) y [OutboxFailureIntegrationTest](reservation-service/src/test/java/com/ratchet/reservation/outbox/OutboxFailureIntegrationTest.java) |
+| Contend for stock without overselling | [HoldService](reservation-service/src/main/java/com/ratchet/reservation/service/HoldService.java) | [HoldServiceConcurrencyTest](reservation-service/src/test/java/com/ratchet/reservation/HoldServiceConcurrencyTest.java) |
+| Write the confirmation and its event together, then publish asynchronously | [HoldService](reservation-service/src/main/java/com/ratchet/reservation/service/HoldService.java) and [OutboxPublisherScheduler](reservation-service/src/main/java/com/ratchet/reservation/scheduler/OutboxPublisherScheduler.java) | [OutboxIntegrationTest](reservation-service/src/test/java/com/ratchet/reservation/outbox/OutboxIntegrationTest.java) and [OutboxFailureIntegrationTest](reservation-service/src/test/java/com/ratchet/reservation/outbox/OutboxFailureIntegrationTest.java) |
 
-## Verificación local
+## Verify a checkout
 
-Usá JDK 21, Maven y Docker. Corré los tests desde la raíz en un entorno descartable. EmbeddedKafka usa un puerto efímero. Las pruebas de componentes usan infraestructura efímera o mocks según el caso.
+The [GitHub Actions run for `b0f077d`](https://github.com/apugliano-git/Ratchet-Payments-Engine/actions/runs/46221324036) passed. A separate local run of that revision passed 57 cases across reservation (41), payment (11), and notification (5). The [workflow history](https://github.com/apugliano-git/Ratchet-Payments-Engine/actions/workflows/verify.yml) shows results by revision.
+
+Install JDK 21 and Maven, start Docker, and run this from the repository root:
 
 ```bash
 mvn -B -fae clean verify
 ```
 
-La verificación local del 28 de noviembre de 2026 ejecutó 57 casos con JDK 21 y Docker. Pasaron los 41 de reserva, 11 de pago y 5 de notificación. Maven deja los reportes en `target/surefire-reports/` de cada módulo.
+Tests use Testcontainers, EmbeddedKafka on an ephemeral port, and mocks at selected boundaries. Surefire writes reports to each module's `target/surefire-reports/` directory. The test suite can run independently of the Compose stack and Cypher.
 
-[Protocolos de carga](load-tests/README.md) describe dos escenarios sintéticos de creación de holds. Una sesión HTTP completa requiere desplegar las dependencias locales y configurar Cypher. Las pruebas de componentes son el punto de entrada desde un checkout limpio.
+The [load-test guide](load-tests/README.md) (Spanish) covers synthetic k6 scenarios for `POST /holds`. Running the API against those scenarios requires the services in [infra/](infra/) and a compatible Cypher instance. The scenarios measure hold creation.
 
-## Diseño y límites
+## System boundaries
 
-- **Reservation** gestiona stock, holds y expiración. Redis avisa de vencimientos y un barrido consulta PostgreSQL. El cambio de estado y el evento outbox comparten una transacción. La publicación posterior permite entregas repetidas.
-- **Payment** incluye un prototipo de webhook y reconciliación, con pruebas locales de aceptación y deduplicación. La comprobación contra un proveedor real y la validación comercial del pago quedan fuera de la evidencia de esta revisión.
-- **Notification** registra confirmaciones por `eventId`. **Inventory** contiene la aplicación y su health check.
-- `reservation.events.v1` usa `resourceId` como clave Kafka. El sobre contiene `eventId`, `eventType`, `eventVersion`, `occurredAt`, `resourceId`, `holderRef` y `payload`. [Nexa](https://github.com/apugliano-git/Nexa-data-engineering-pipeline) muestra el lado de datos del flujo.
-- Los tipos de evento son `RESERVATION_HOLD_CREATED`, `RESERVATION_CONFIRMED`, `RESERVATION_RELEASED`, `RESERVATION_EXPIRED` y `RESERVATION_REJECTED`. El último representa stock insuficiente y su payload omite `holdId`.
-- Ejecutá esta revisión solo en un entorno local aislado y con fixtures sintéticos. Las rutas internas y la configuración de desarrollo requieren endurecimiento antes de exponer servicios.
+- **Reservation** stores inventory and holds in PostgreSQL. Redis expiration notifications and a database sweep trigger stock restoration. The outbox publisher delivers events at least once, so consumers must tolerate duplicates.
+- **Payment** contains a Mercado Pago webhook prototype and a reconciliation job. Evidence for this revision comes from local tests. Commercial payment authorization and provider verification remain outside the demonstrated scope.
+- **Notification** records confirmations by `eventId`. **Inventory** exposes a health check. Run this revision in an isolated environment with synthetic data.
 
-El [changelog de integración](docs/CHANGELOG_payment_integration.md) y la [auditoría operacional histórica](docs/OPERATIONAL_AUDIT.md) documentan decisiones y pruebas de revisiones anteriores.
+Reservation lifecycle events use topic `reservation.events.v1` and Kafka key `resourceId`. The version 1 envelope contains `eventId`, `eventType`, `eventVersion`, `occurredAt`, `resourceId`, `holderRef`, and `payload`. Event types include `RESERVATION_HOLD_CREATED`, `RESERVATION_CONFIRMED`, `RESERVATION_RELEASED`, `RESERVATION_EXPIRED`, and `RESERVATION_REJECTED`. A rejection represents insufficient stock and omits `holdId`. [Nexa](https://github.com/apugliano-git/Nexa-data-engineering-pipeline) is the related data pipeline.
+
+The [integration changelog](docs/CHANGELOG_payment_integration.md) and [operational audit](docs/OPERATIONAL_AUDIT.md) document earlier revisions in Spanish.
