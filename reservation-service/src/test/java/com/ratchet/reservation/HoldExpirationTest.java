@@ -2,6 +2,7 @@ package com.ratchet.reservation;
 
 import com.ratchet.reservation.domain.Hold;
 import com.ratchet.reservation.domain.HoldStatus;
+import com.ratchet.reservation.domain.OutboxEvent;
 import com.ratchet.reservation.domain.Resource;
 import com.ratchet.reservation.repository.HoldRepository;
 import com.ratchet.reservation.repository.OutboxRepository;
@@ -106,7 +107,9 @@ class HoldExpirationTest {
         // Verify resource units are restored
         Resource resource = resourceRepository.findById(resourceId).orElseThrow();
         assertThat(resource.getAvailableUnits()).isEqualTo(5);
-        assertThat(outboxRepository.findAll()).extracting(com.ratchet.reservation.domain.OutboxEvent::getEventType)
+        assertThat(outboxRepository.findAll())
+                .filteredOn(event -> resourceId.equals(event.getResourceId()))
+                .extracting(OutboxEvent::getEventType)
                 .containsExactlyInAnyOrder("RESERVATION_HOLD_CREATED", "RESERVATION_EXPIRED");
     }
 
@@ -186,13 +189,17 @@ class HoldExpirationTest {
         // It must NOT be 6.
         Resource resource = resourceRepository.findById(resourceId).orElseThrow();
         assertThat(resource.getAvailableUnits()).isEqualTo(5);
-        assertThat(outboxRepository.findAll()).extracting(com.ratchet.reservation.domain.OutboxEvent::getEventType)
+        assertThat(outboxRepository.findAll())
+                .filteredOn(event -> resourceId.equals(event.getResourceId()))
+                .extracting(OutboxEvent::getEventType)
                 .containsExactlyInAnyOrder("RESERVATION_HOLD_CREATED", "RESERVATION_EXPIRED");
         
         // One should succeed, one should fail
         assertThat(successCount.get()).isEqualTo(1);
         assertThat(optimisticLockExceptions.get() + invalidStateExceptions.get()).isEqualTo(1);
-        assertThat(outboxRepository.findAll()).extracting(com.ratchet.reservation.domain.OutboxEvent::getEventType)
+        assertThat(outboxRepository.findAll())
+                .filteredOn(event -> resourceId.equals(event.getResourceId()))
+                .extracting(OutboxEvent::getEventType)
                 .containsExactlyInAnyOrder("RESERVATION_HOLD_CREATED", "RESERVATION_EXPIRED");
     }
 }

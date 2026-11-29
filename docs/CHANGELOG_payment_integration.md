@@ -1,3 +1,5 @@
+> Registro histórico. Para ejecutar y verificar esta revisión, consultá el [README](../README.md).
+
 # Changelog: Patrón Outbox e Integración Payment-Reservation
 
 Este documento resume los cambios realizados en los últimos commits vinculados a la implementación del Patrón Outbox en `reservation-service` y la integración asíncrona de webhooks con `payment-service`.

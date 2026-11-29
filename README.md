@@ -1,91 +1,33 @@
 # Ratchet Payments Engine
 
-Motor de reservas y pagos resiliente a alta concurrencia. Garantiza integridad transaccional absoluta mediante arquitecturas dirigidas por eventos, asegurando cero sobreventas (double-booking) y eliminando el riesgo de pérdida o duplicación de pagos.
+Cuando dos personas intentan reservar la última unidad, el backend tiene que decidir quién la retiene, devolverla al vencer y registrar la confirmación aunque falle la mensajería. Ratchet explora ese problema con reservas temporales de inventario limitado.
 
-## Arquitectura
+Implementé el ciclo de vida del hold, el control concurrente de stock en PostgreSQL, el outbox transaccional y la deduplicación de confirmaciones. Spring Security valida JWT emitidos por [Cypher](https://github.com/apugliano-git/Cypher-Auth-Service). Redpanda transporta los eventos y el consumidor de Ratchet registra las confirmaciones recibidas.
 
-El ecosistema está compuesto por 4 microservicios independientes:
+| Qué revisar | Implementación | Prueba |
+| --- | --- | --- |
+| Dos solicitudes compiten por la última unidad | [HoldService](reservation-service/src/main/java/com/ratchet/reservation/service/HoldService.java) | [HoldServiceConcurrencyTest](reservation-service/src/test/java/com/ratchet/reservation/HoldServiceConcurrencyTest.java) |
+| La confirmación persiste un evento que se publica después | [OutboxPublisherScheduler](reservation-service/src/main/java/com/ratchet/reservation/scheduler/OutboxPublisherScheduler.java) | [OutboxIntegrationTest](reservation-service/src/test/java/com/ratchet/reservation/outbox/OutboxIntegrationTest.java) y [OutboxFailureIntegrationTest](reservation-service/src/test/java/com/ratchet/reservation/outbox/OutboxFailureIntegrationTest.java) |
 
-1. **inventory-service**: (Gateway futuro) Preparado para escalamiento de catálogos complejos y metadatos.
-2. **reservation-service**: Núcleo transaccional. Gestiona el inventario real y el ciclo de vida temporal de las reservas (holds) con control estricto de concurrencia.
-3. **payment-service**: Receptor asíncrono. Procesa webhooks del Gateway de pago, verifica firmas y reconcilia pagos contra reservas de forma segura.
-4. **notification-service**: Consumidor final idempotente que reacciona a los pagos confirmados.
+## Verificación local
 
-**Flujo End-to-End:**
-`Cypher Auth (Login)` ➔ `POST /holds (Reservation)` ➔ `Mercado Pago Sandbox` ➔ `Webhook (Payment)` ➔ `POST /internal/holds/confirm` ➔ `Outbox DB` ➔ `Redpanda: reservation.events.v1` ➔ `Notification Service`
+Usá JDK 21, Maven y Docker. Corré los tests desde la raíz en un entorno descartable. EmbeddedKafka usa un puerto efímero. Las pruebas de componentes usan infraestructura efímera o mocks según el caso.
 
-> **Nota sobre Endpoints Internos:** Los endpoints bajo el prefijo `/internal/**` (como `/internal/holds/{id}/confirm` para la consolidación asíncrona de pagos y `/internal/resources` como herramienta de inyección para testing) son de estricto uso interno entre microservicios o para automatización local. No forman parte de la API pública consumida por los clientes finales o el frontend.
-
-## Stack Tecnológico
-- **Core:** Java 21, Spring Boot 3.3.3
-- **Datos & Caché:** PostgreSQL 16, Redis 7
-- **Event Streaming:** Redpanda (Kafka API compatible)
-- **Identidad:** Cypher Auth Service (Servicio asimétrico JWT externo)
-- **Integraciones:** Mercado Pago SDK
-- **Testing & QA:** JUnit 5, Testcontainers, k6
-
-## Decisiones de Diseño Clave
-* **Patrón Outbox:** Garantiza atomicidad estricta entre la confirmación de la reserva en base de datos relacional y la posterior emisión del evento hacia Kafka, impidiendo estados huérfanos.
-* **Doble mecanismo de expiración:** Las retenciones vencidas se liberan mediante *Keyspace Notifications* de Redis (Push), respaldadas por un *Scheduler* de barrido periódico en DB para máxima resiliencia ante caídas temporales de caché.
-* **Optimistic Locking:** Uso de `@Version` (JPA) + reintentos acotados para resolver colisiones de concurrencia extrema sobre un mismo recurso sin el costo de latencia de bloqueos pesimistas de BD.
-* **Idempotencia de dos niveles:** Constraint `UNIQUE` en BD para deduplicar notificaciones repetidas de Mercado Pago, y validación por `eventId` en el consumidor Kafka para prevenir mensajes duplicados de red.
-* **Reconciliación Resiliente:** Separación estricta entre errores transitorios (ej. timeout de BD, reintentables vía scheduler) y permanentes (ej. reserva inexistente, descartados inmediatamente).
-
-## Contrato de eventos v1.1
-
-Ratchet publica JSON en `reservation.events.v1` con `resourceId` como Kafka message key y entrega at-least-once. Los consumidores deben deduplicar globalmente por `eventId`.
-
-```json
-{
-  "eventId": "uuid",
-  "eventType": "RESERVATION_HOLD_CREATED",
-  "eventVersion": 1,
-  "occurredAt": "ISO-8601 UTC",
-  "resourceId": "uuid",
-  "holderRef": "string",
-  "payload": {}
-}
+```bash
+mvn -B -fae clean verify
 ```
 
-Los tipos publicados son `RESERVATION_HOLD_CREATED`, `RESERVATION_CONFIRMED`, `RESERVATION_RELEASED`, `RESERVATION_EXPIRED` y `RESERVATION_REJECTED`. El último representa exclusivamente un rechazo por `availableUnits <= 0` y no contiene `holdId`.
+La verificación local del 28 de noviembre de 2026 ejecutó 57 casos con JDK 21 y Docker. Pasaron los 41 de reserva, 11 de pago y 5 de notificación. Maven deja los reportes en `target/surefire-reports/` de cada módulo.
 
-## Cómo Levantarlo
+[Protocolos de carga](load-tests/README.md) describe dos escenarios sintéticos de creación de holds. Una sesión HTTP completa requiere desplegar las dependencias locales y configurar Cypher. Las pruebas de componentes son el punto de entrada desde un checkout limpio.
 
-**Requisitos:** Docker, Docker Compose, JDK 21, Maven.
+## Diseño y límites
 
-1. **Levantar infraestructura base:**
-   ```bash
-   cd infra
-   docker compose up -d
-   ```
-   *(Nota: Levanta Redpanda en `localhost:9092` para clientes del host y `redpanda:29092` dentro de Docker, Redis en 6379, y PostgreSQL en 5432 auto-creando las bases `ratchet_db`, `payment_db`, y `notification_db`.)*
+- **Reservation** gestiona stock, holds y expiración. Redis avisa de vencimientos y un barrido consulta PostgreSQL. El cambio de estado y el evento outbox comparten una transacción. La publicación posterior permite entregas repetidas.
+- **Payment** incluye un prototipo de webhook y reconciliación, con pruebas locales de aceptación y deduplicación. La comprobación contra un proveedor real y la validación comercial del pago quedan fuera de la evidencia de esta revisión.
+- **Notification** registra confirmaciones por `eventId`. **Inventory** contiene la aplicación y su health check.
+- `reservation.events.v1` usa `resourceId` como clave Kafka. El sobre contiene `eventId`, `eventType`, `eventVersion`, `occurredAt`, `resourceId`, `holderRef` y `payload`. [Nexa](https://github.com/apugliano-git/Nexa-data-engineering-pipeline) muestra el lado de datos del flujo.
+- Los tipos de evento son `RESERVATION_HOLD_CREATED`, `RESERVATION_CONFIRMED`, `RESERVATION_RELEASED`, `RESERVATION_EXPIRED` y `RESERVATION_REJECTED`. El último representa stock insuficiente y su payload omite `holdId`.
+- Ejecutá esta revisión solo en un entorno local aislado y con fixtures sintéticos. Las rutas internas y la configuración de desarrollo requieren endurecimiento antes de exponer servicios.
 
-2. **Compilar el proyecto:**
-   ```bash
-   # ADVERTENCIA: Correr con la infra local APAGADA, ya que los tests levantan @EmbeddedKafka en el puerto 9092 y colisionarán con Redpanda. Si la infra está prendida, agregar -DskipTests.
-   mvn clean install 
-   ```
-
-3. **Iniciar los microservicios:**
-   Ejecutar mediante `mvn spring-boot:run` o ejecutando los JARs empaquetados en los siguientes puertos:
-   - `inventory-service`: 8081
-   - `reservation-service`: 8082
-   - `payment-service`: 8083
-   - `notification-service`: 8084
-
-## Tests y Calidad
-La suite de integración evita el uso de mocks frágiles utilizando **Testcontainers** para levantar réplicas efímeras de PostgreSQL, Redis y Kafka. El core de calidad está anclado en tests de estrés por hilos masivos (*concurrency tests*), garantizando matemáticamente que los invariantes de stock no se rompan por condiciones de carrera (Race Conditions).
-
-## Resultados de Test de Carga
-Auditado con escenarios progresivos utilizando **k6** (ver carpeta `/load-tests`). Bajo hardware local y dependencias en Docker:
-- **Throughput:** ~77 req/sec sostenidos (creación de holds asíncronos).
-- **VUs:** Soporte fluido para 200 Virtual Users concurrentes (cero cuellos de botella en el pool Hikari).
-- **Latencias:** p95 anclado bajo los 110ms (incluyendo validación asimétrica de JWT cacheada localmente).
-- **Fiabilidad:** 0.00% de errores de infraestructura o latencia. El 100% de los request fallidos durante la carga corresponden a respuestas HTTP 409 (comportamiento funcional esperado al agotarse las 10,000 unidades iniciales de prueba).
-*(Nota: Estos números reflejan estabilidad arquitectónica local, no capacidad volumétrica de producción).*
-
-## Fuera de Alcance de V1
-- **Circuit Breakers:** No implementados para llamadas síncronas entre microservicios.
-- **Seguridad inter-servicio (Deuda de Seguridad):** Los endpoints en `/internal/**` (incluyendo `InternalResourceController` y la consolidación de reservas) carecen de validación criptográfica y confían temporalmente en el aislamiento de la red Docker. Requieren mTLS o Auth Tokens antes de pasar a producción.
-- **Entrega Outbox:** El publisher reintenta pendientes indefinidamente si Redpanda cae; la entrega es at-least-once y los consumidores deben deduplicar por `eventId`.
-- **Módulo de Detección de Fraude:** Ausente en esta versión, dependiente en su totalidad del proveedor de pagos.
+El [changelog de integración](docs/CHANGELOG_payment_integration.md) y la [auditoría operacional histórica](docs/OPERATIONAL_AUDIT.md) documentan decisiones y pruebas de revisiones anteriores.

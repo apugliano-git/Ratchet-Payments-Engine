@@ -1,3 +1,5 @@
+> Registro histórico. Para ejecutar y verificar esta revisión, consultá el [README](../README.md).
+
 # Auditoría Operacional (v1) — ACTUALIZADA
 
 > **Última actualización:** 2026-08-30 — todos los bloqueantes originales resueltos.

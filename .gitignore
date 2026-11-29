@@ -31,5 +31,11 @@ contexto_motor_reservas_4.md
 
 # Environment variable files — nunca commitear secrets
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+
+# Local audit artifacts and historical load results
+/.audit-local/
+/start-all.sh
+/results-scenario-[ab].json
+/results-scenario-[ab]-fixed.json
