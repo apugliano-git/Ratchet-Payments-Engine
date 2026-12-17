@@ -68,6 +68,15 @@ public class PaymentProcessor {
         }
         event.setHoldId(holdId);
 
+        // Confirmar dos veces da éxito, así que un segundo pago de la misma reserva se detecta acá.
+        if (paymentEventRepository.existsByHoldIdAndStatusAndExternalEventIdNot(
+                holdId, PaymentEventStatus.PROCESSED, event.getExternalEventId())) {
+            log.error("CRITICAL: payment {} is approved but hold {} was already paid by another payment. "
+                    + "Marked as FAILED, requires a refund.", event.getExternalEventId(), holdId);
+            finish(event, PaymentEventStatus.FAILED);
+            return;
+        }
+
         switch (confirmationClient.confirmHold(holdId)) {
             case SUCCESS -> finish(event, PaymentEventStatus.PROCESSED);
             case PERMANENT_FAILURE -> {

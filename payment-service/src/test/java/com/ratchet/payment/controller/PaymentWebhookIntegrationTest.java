@@ -475,4 +475,19 @@ class PaymentWebhookIntegrationTest {
         scheduler.reconcilePendingPayments();
         assertThat(statusOf("704")).isEqualTo(PaymentEventStatus.PROCESSED);
     }
+
+    @Test
+    void shouldFlagASecondPaymentForTheSameHoldInsteadOfHidingIt() throws Exception {
+        UUID holdId = UUID.randomUUID();
+        Mockito.when(confirmationClient.confirmHold(holdId))
+               .thenReturn(com.ratchet.payment.service.ConfirmationResult.SUCCESS);
+        mercadoPagoAnswers("705", "approved", holdId.toString());
+        mercadoPagoAnswers("706", "approved", holdId.toString());
+
+        sendSigned("705", notification("705"));
+        sendSigned("706", notification("706"));
+
+        assertThat(statusOf("705")).isEqualTo(PaymentEventStatus.PROCESSED);
+        assertThat(statusOf("706")).isEqualTo(PaymentEventStatus.FAILED);
+    }
 }

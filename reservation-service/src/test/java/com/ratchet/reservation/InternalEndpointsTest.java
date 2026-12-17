@@ -2,10 +2,14 @@ package com.ratchet.reservation;
 
 import com.ratchet.reservation.domain.Hold;
 import com.ratchet.reservation.domain.HoldStatus;
+import com.ratchet.reservation.domain.OutboxEvent;
 import com.ratchet.reservation.repository.HoldRepository;
+import com.ratchet.reservation.repository.OutboxRepository;
 import com.ratchet.reservation.repository.ResourceRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -60,6 +64,9 @@ class InternalEndpointsTest {
 
     @Autowired
     private HoldRepository holdRepository;
+
+    @Autowired
+    private OutboxRepository outboxRepository;
 
     @MockBean
     private JwtDecoder jwtDecoder;
@@ -120,6 +127,28 @@ class InternalEndpointsTest {
 
         assertThat(confirm(holdId.toString())).isEqualTo(HttpStatus.OK);
         assertThat(holdRepository.findById(holdId).orElseThrow().getStatus()).isEqualTo(HoldStatus.CONFIRMED);
+    }
+
+    @Test
+    void confirmingAgainSucceedsWithoutPublishingASecondEvent() {
+        UUID holdId = savedHold(HoldStatus.ACTIVE);
+
+        assertThat(confirm(holdId.toString())).isEqualTo(HttpStatus.OK);
+        assertThat(confirm(holdId.toString())).isEqualTo(HttpStatus.OK);
+
+        assertThat(outboxRepository.findAll())
+                .filteredOn(event -> holdId.equals(event.getAggregateId()))
+                .extracting(OutboxEvent::getEventType)
+                .containsExactly("RESERVATION_CONFIRMED");
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = HoldStatus.class, names = {"EXPIRED", "RELEASED"})
+    void doesNotConfirmAHoldThatAlreadyReturnedItsStock(HoldStatus status) {
+        UUID holdId = savedHold(status);
+
+        assertThat(confirm(holdId.toString())).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(holdRepository.findById(holdId).orElseThrow().getStatus()).isEqualTo(status);
     }
 
     @Test
