@@ -25,7 +25,12 @@ export function setup() {
 
     // CREAMOS EL RECURSO AQUÍ PARA AISLAMIENTO
     const resourcePayload = JSON.stringify({ availableUnits: 10000 });
-    const resourceParams = { headers: { 'Content-Type': 'application/json' } };
+    const resourceParams = {
+        headers: {
+            'Content-Type': 'application/json',
+            'X-Internal-Token': __ENV.INTERNAL_AUTH_TOKEN || ''
+        }
+    };
     const resourceRes = http.post('http://localhost:8082/internal/resources', resourcePayload, resourceParams);
     
     if (resourceRes.status !== 200 && resourceRes.status !== 201) {

@@ -6,7 +6,7 @@ Los dos escenarios de k6 miden `POST /holds` con datos sintéticos. Ambos crean 
 
 Usá una máquina descartable y [k6](https://grafana.com/docs/k6/latest/set-up/install-k6/). Esta versión usa URLs de loopback fijas. Necesita reservation-service en el puerto 8082 con PostgreSQL, Redis y Redpanda, y un [Cypher](https://github.com/apugliano-git/Cypher-Auth-Service) compatible en el 8080 que sirva las claves JWKS esperadas por reservation-service. El fixture de seed usa una ruta interna de desarrollo. Mantené estos servicios aislados de redes compartidas.
 
-Desde la raíz, proporcioná `CYPHER_EMAIL` y `CYPHER_PASSWORD` de un usuario sintético para A, o `JWT_TOKEN` de esa cuenta para B. Elegí un directorio de salida nuevo fuera de Git.
+Desde la raíz, proporcioná `CYPHER_EMAIL` y `CYPHER_PASSWORD` de un usuario sintético para A, o `JWT_TOKEN` de esa cuenta para B. En los dos casos exportá también `INTERNAL_AUTH_TOKEN` con el mismo valor que usa reservation-service: el setup lo necesita para crear el recurso. Elegí un directorio de salida nuevo fuera de Git.
 
 ```bash
 out=$(mktemp -d)

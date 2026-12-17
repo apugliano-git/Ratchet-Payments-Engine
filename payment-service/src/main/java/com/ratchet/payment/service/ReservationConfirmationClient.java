@@ -23,11 +23,15 @@ public class ReservationConfirmationClient {
 
     public ReservationConfirmationClient(
             RestTemplateBuilder restTemplateBuilder,
-            @Value("${reservation.service.url:http://localhost:8082}") String reservationServiceUrl) {
-        
+            @Value("${reservation.service.url:http://localhost:8082}") String reservationServiceUrl,
+            @Value("${internal.auth.token:}") String internalToken) {
+        if (internalToken.isBlank()) {
+            throw new IllegalStateException("INTERNAL_AUTH_TOKEN must be set to call reservation-service");
+        }
         this.restTemplate = restTemplateBuilder
                 .setConnectTimeout(Duration.ofSeconds(5))
                 .setReadTimeout(Duration.ofSeconds(5))
+                .defaultHeader("X-Internal-Token", internalToken)
                 .build();
         this.reservationServiceUrl = reservationServiceUrl;
     }

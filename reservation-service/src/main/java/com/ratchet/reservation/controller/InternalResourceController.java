@@ -23,8 +23,7 @@ public class InternalResourceController {
     }
 
     // HERRAMIENTA DE TESTING - NO ES PARTE DE LA API DE NEGOCIO. Usado exclusivamente 
-    // para setup de tests de carga (k6). Mismo riesgo de seguridad documentado que 
-    // el resto de /internal/** (ver OPERATIONAL_AUDIT.md).
+    // para setup de tests de carga (k6). Pide el token compartido, como todo /internal/**.
     @PostMapping
     public ResponseEntity<Resource> createResource(@RequestBody CreateResourceRequest request) {
         Resource r = new Resource();

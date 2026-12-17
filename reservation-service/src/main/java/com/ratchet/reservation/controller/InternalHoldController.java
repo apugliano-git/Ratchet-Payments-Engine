@@ -19,10 +19,7 @@ public class InternalHoldController {
         this.holdService = holdService;
     }
 
-    // SEGURIDAD - DEUDA TÉCNICA v1: este endpoint no tiene autenticación de servicio-a-servicio. 
-    // Solo protegido por no estar expuesto fuera de la red interna de Docker. Antes de cualquier 
-    // despliegue real, agregar autenticación mutua (mTLS) o un token de servicio compartido entre 
-    // payment-service y reservation-service.
+    // Lo llama payment-service. Protegido por el token compartido (ver SecurityConfig).
     @PostMapping("/{holdId}/confirm")
     public ResponseEntity<Void> confirmHold(@PathVariable UUID holdId) {
         try {

@@ -25,4 +25,12 @@ class RequiredSecretsTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("MP_ACCESS_TOKEN");
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "  "})
+    void refusesToStartWithoutTheInternalToken(String token) {
+        assertThatThrownBy(() -> new ReservationConfirmationClient(new RestTemplateBuilder(), "http://res.test", token))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("INTERNAL_AUTH_TOKEN");
+    }
 }
