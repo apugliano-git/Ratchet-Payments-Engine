@@ -13,7 +13,7 @@ I built the hold lifecycle, optimistic locking and retries for stock updates, th
 
 ## Verify a checkout
 
-The [GitHub Actions run for `b0f077d`](https://github.com/apugliano-git/Ratchet-Payments-Engine/actions/runs/46221324036) passed. A separate local run of that revision passed 57 cases across reservation (41), payment (11), and notification (5). The [workflow history](https://github.com/apugliano-git/Ratchet-Payments-Engine/actions/workflows/verify.yml) shows results by revision.
+The [GitHub Actions run for `b0f077d`](https://github.com/apugliano-git/Ratchet-Payments-Engine/actions/runs/46221324036) passed. A separate local run of that revision passed 57 cases. On the current revision, a local run passed 111 across reservation (64), payment (42), and notification (5). The [workflow history](https://github.com/apugliano-git/Ratchet-Payments-Engine/actions/workflows/verify.yml) shows results by revision.
 
 Install JDK 21 and Maven, start Docker, and run this from the repository root:
 
@@ -21,14 +21,26 @@ Install JDK 21 and Maven, start Docker, and run this from the repository root:
 mvn -B -fae clean verify
 ```
 
-Tests use Testcontainers, EmbeddedKafka on an ephemeral port, and mocks at selected boundaries. Surefire writes reports to each module's `target/surefire-reports/` directory. The test suite can run independently of the Compose stack and Cypher.
+Tests use Testcontainers, EmbeddedKafka on an ephemeral port, and mocks at selected boundaries. Surefire writes reports to each module's `target/surefire-reports/` directory. The test suite runs independently of the Compose stack, Cypher, and Mercado Pago: tests that do not start their own broker point to a dead port, and Mercado Pago is simulated.
 
 The [load-test guide](load-tests/README.md) (Spanish) covers synthetic k6 scenarios for `POST /holds`. Running the API against those scenarios requires the services in [infra/](infra/) and a compatible Cypher instance. The scenarios measure hold creation.
 
+## Required configuration
+
+The services refuse to start without these environment variables. Never commit their values.
+
+| Variable | Used by | Purpose |
+| --- | --- | --- |
+| `INTERNAL_AUTH_TOKEN` | reservation, payment | Shared secret for `/internal/**`, sent as `X-Internal-Token`. Use the same value in both. |
+| `MP_WEBHOOK_SECRET` | payment | Verifies the webhook signature. |
+| `MP_ACCESS_TOKEN` | payment | Looks payments up in the Mercado Pago API. |
+
+The Compose stack publishes its ports on `127.0.0.1` only. Its credentials are for local development.
+
 ## System boundaries
 
-- **Reservation** stores inventory and holds in PostgreSQL. Redis expiration notifications and a database sweep trigger stock restoration. The outbox publisher delivers events at least once, so consumers must tolerate duplicates.
-- **Payment** contains a Mercado Pago webhook prototype and a reconciliation job. Evidence for this revision comes from local tests. Commercial payment authorization and provider verification remain outside the demonstrated scope.
+- **Reservation** stores inventory and holds in PostgreSQL. A hold lasts between 1 and 60 minutes. Redis expiration notifications and a database sweep trigger stock restoration. The outbox publisher delivers events at least once, so consumers must tolerate duplicates.
+- **Payment** receives Mercado Pago webhooks, looks each payment up with `GET /v1/payments/{id}`, and confirms the hold only when it is `approved`. A reconciliation job retries payments that are still pending. Evidence for this revision comes from tests with a simulated Mercado Pago; it has not run against a real account. Amounts are not checked, and refunds or payments that arrive after a hold expires need manual handling.
 - **Notification** records confirmations by `eventId`. **Inventory** exposes a health check. Run this revision in an isolated environment with synthetic data.
 
 Reservation lifecycle events use topic `reservation.events.v1` and Kafka key `resourceId`. The version 1 envelope contains `eventId`, `eventType`, `eventVersion`, `occurredAt`, `resourceId`, `holderRef`, and `payload`. Event types include `RESERVATION_HOLD_CREATED`, `RESERVATION_CONFIRMED`, `RESERVATION_RELEASED`, `RESERVATION_EXPIRED`, and `RESERVATION_REJECTED`. A rejection represents insufficient stock and omits `holdId`. [Nexa](https://github.com/apugliano-git/Nexa-data-engineering-pipeline) is the related data pipeline.
