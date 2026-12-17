@@ -8,7 +8,9 @@ import org.springframework.stereotype.Service;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 @Service
@@ -54,7 +56,7 @@ public class WebhookSignatureVerifier {
             }
             long currentTime = System.currentTimeMillis();
             long tolerance = 5 * 60 * 1000; // 5 minutes in milliseconds
-            if (Math.abs(currentTime - ts) > tolerance) {
+            if (Math.abs(currentTime - toMillis(ts)) > tolerance) {
                 return false;
             }
 
@@ -75,11 +77,19 @@ public class WebhookSignatureVerifier {
             byte[] hash = sha256_HMAC.doFinal(manifest.getBytes(StandardCharsets.UTF_8));
             String calculatedHash = bytesToHex(hash);
 
-            return calculatedHash.equalsIgnoreCase(v1);
+            // Comparación en tiempo constante: equals() tarda distinto según cuántos caracteres coinciden.
+            return MessageDigest.isEqual(
+                    calculatedHash.getBytes(StandardCharsets.UTF_8),
+                    v1.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8));
 
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /** La documentación de Mercado Pago muestra "ts" en segundos (10 dígitos) y en milisegundos (13 dígitos). */
+    private static long toMillis(long ts) {
+        return ts < 100_000_000_000L ? ts * 1000 : ts;
     }
 
     public String extractId(String rawPayload) {
