@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -21,6 +22,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -62,6 +65,9 @@ public class OutboxFailureIntegrationTest {
     @Autowired
     private OutboxPublisherScheduler scheduler;
 
+    @Autowired
+    private ThreadPoolTaskScheduler taskScheduler;
+
     private UUID resourceId;
 
     @BeforeEach
@@ -96,5 +102,26 @@ public class OutboxFailureIntegrationTest {
 
         // 3. Verify event is still unprocessed
         assertThat(outboxRepository.findByProcessedAtIsNull()).hasSize(2);
+    }
+
+    @Test
+    void testABlockedPublisherDoesNotStopTheOtherScheduledTasks() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch otherTaskRan = new CountDownLatch(1);
+        try {
+            // Ocupa un hilo, como el publicador cuando Kafka no responde
+            taskScheduler.execute(() -> {
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            taskScheduler.execute(otherTaskRan::countDown);
+
+            assertThat(otherTaskRan.await(10, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            release.countDown();
+        }
     }
 }
