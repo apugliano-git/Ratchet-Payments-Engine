@@ -202,4 +202,16 @@ class HoldControllerSecurityTest {
         assertThat(envelope.get("payload").get("availableUnits").asInt()).isZero();
         assertThat(envelope.get("payload").has("holdId")).isFalse();
     }
+
+    @Test
+    void testUnknownResourceReturns404() throws Exception {
+        mockMvc.perform(post("/holds")
+                .with(jwt().jwt(jwt -> jwt.subject("user-A")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(new HoldRequest(UUID.randomUUID(), 15))))
+                .andExpect(status().isNotFound());
+
+        assertThat(holdRepository.findAll()).isEmpty();
+        assertThat(outboxRepository.findAll()).isEmpty();
+    }
 }

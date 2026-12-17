@@ -6,6 +6,7 @@ import com.ratchet.reservation.domain.Resource;
 import com.ratchet.reservation.exception.HoldNotFoundException;
 import com.ratchet.reservation.exception.InsufficientAvailabilityException;
 import com.ratchet.reservation.exception.InvalidHoldStateException;
+import com.ratchet.reservation.exception.ResourceNotFoundException;
 import com.ratchet.reservation.repository.HoldRepository;
 import com.ratchet.reservation.repository.ResourceRepository;
 import org.springframework.stereotype.Service;
@@ -44,7 +45,7 @@ public class HoldService {
     @Retryable(retryFor = org.springframework.orm.ObjectOptimisticLockingFailureException.class, maxAttempts = 3, backoff = @Backoff(delay = 50))
     public UUID hold(UUID resourceId, String holderRef, Duration ttl) {
         Resource resource = resourceRepository.findById(resourceId)
-                .orElseThrow(() -> new IllegalArgumentException("Resource not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Resource not found: " + resourceId));
 
         if (resource.getAvailableUnits() <= 0) {
             Instant occurredAt = Instant.now();
@@ -138,7 +139,7 @@ public class HoldService {
     
     private void incrementResourceUnits(UUID resourceId) {
         Resource resource = resourceRepository.findById(resourceId)
-                .orElseThrow(() -> new IllegalArgumentException("Resource not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Resource not found: " + resourceId));
         resource.setAvailableUnits(resource.getAvailableUnits() + 1);
         resourceRepository.save(resource);
     }

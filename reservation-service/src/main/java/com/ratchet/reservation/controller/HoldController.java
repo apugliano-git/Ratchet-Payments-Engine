@@ -32,6 +32,9 @@ public class HoldController {
 
     @PostMapping
     public ResponseEntity<?> createHold(@RequestBody HoldRequest request, @AuthenticationPrincipal Jwt jwt) {
+        if (request.resourceId() == null) {
+            return ResponseEntity.badRequest().body(Map.of("error", "resourceId is required"));
+        }
         if (request.ttlMinutes() < MIN_TTL_MINUTES || request.ttlMinutes() > MAX_TTL_MINUTES) {
             return ResponseEntity.badRequest().body(Map.of("error",
                     "ttlMinutes must be between " + MIN_TTL_MINUTES + " and " + MAX_TTL_MINUTES));

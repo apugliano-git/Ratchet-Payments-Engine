@@ -71,6 +71,12 @@ class HoldControllerExceptionTest {
 
         postHold("{\"resourceId\": \"" + resourceId + "\", \"ttlMinutes\": " + ttlMinutes + "}").andExpect(status().isOk());
     }
+    @Test
+    void testMissingResourceIdReturns400() throws Exception {
+        postHold("{\"ttlMinutes\": 5}").andExpect(status().isBadRequest());
+
+        Mockito.verifyNoInteractions(holdService);
+    }
     private org.springframework.test.web.servlet.ResultActions postHold(String body) throws Exception {
         return mockMvc.perform(post("/holds")
                 .with(jwt().jwt(jwt -> jwt.subject("user-A")))

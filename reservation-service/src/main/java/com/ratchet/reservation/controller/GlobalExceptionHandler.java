@@ -3,6 +3,7 @@ package com.ratchet.reservation.controller;
 import com.ratchet.reservation.exception.HoldNotFoundException;
 import com.ratchet.reservation.exception.InsufficientAvailabilityException;
 import com.ratchet.reservation.exception.InvalidHoldStateException;
+import com.ratchet.reservation.exception.ResourceNotFoundException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -25,6 +26,11 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(HoldNotFoundException.class)
     public ResponseEntity<?> handleHoldNotFound(HoldNotFoundException e) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", e.getMessage()));
+    }
+
+    @ExceptionHandler(ResourceNotFoundException.class)
+    public ResponseEntity<?> handleResourceNotFound(ResourceNotFoundException e) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", e.getMessage()));
     }
 
