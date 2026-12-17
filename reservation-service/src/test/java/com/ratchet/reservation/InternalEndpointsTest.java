@@ -1,5 +1,7 @@
 package com.ratchet.reservation;
 
+import com.ratchet.reservation.domain.Hold;
+import com.ratchet.reservation.domain.HoldStatus;
 import com.ratchet.reservation.repository.HoldRepository;
 import com.ratchet.reservation.repository.ResourceRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,8 +25,12 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.time.Instant;
+import java.util.UUID;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** Usa HTTP real: con MockMvc no se ve la página de error, que convertía los 400 y 500 en 401. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Testcontainers
 class InternalEndpointsTest {
@@ -106,5 +112,33 @@ class InternalEndpointsTest {
         HttpHeaders headers = new HttpHeaders();
         headers.set("X-Internal-Token", token);
         return headers;
+    }
+
+    @Test
+    void confirmsAnActiveHold() {
+        UUID holdId = savedHold(HoldStatus.ACTIVE);
+
+        assertThat(confirm(holdId.toString())).isEqualTo(HttpStatus.OK);
+        assertThat(holdRepository.findById(holdId).orElseThrow().getStatus()).isEqualTo(HoldStatus.CONFIRMED);
+    }
+
+    @Test
+    void reportsAMalformedHoldIdAsABadRequest() {
+        assertThat(confirm("not-a-uuid")).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    private HttpStatusCode confirm(String holdId) {
+        return post("/internal/holds/" + holdId + "/confirm", "", withToken(TOKEN));
+    }
+
+    private UUID savedHold(HoldStatus status) {
+        Hold hold = new Hold();
+        hold.setId(UUID.randomUUID());
+        hold.setResourceId(UUID.randomUUID());
+        hold.setHolderRef("user-A");
+        hold.setStatus(status);
+        hold.setCreatedAt(Instant.now());
+        hold.setExpiresAt(Instant.now().plusSeconds(900));
+        return holdRepository.save(hold).getId();
     }
 }

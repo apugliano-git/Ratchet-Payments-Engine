@@ -21,7 +21,7 @@ public class InternalHoldController {
 
     // Lo llama payment-service. Protegido por el token compartido (ver SecurityConfig).
     @PostMapping("/{holdId}/confirm")
-    public ResponseEntity<Void> confirmHold(@PathVariable UUID holdId) {
+    public ResponseEntity<Void> confirmHold(@PathVariable("holdId") UUID holdId) {
         try {
             holdService.confirm(holdId);
             return ResponseEntity.ok().build();
