@@ -22,6 +22,9 @@ public class MercadoPagoPaymentClient {
             RestTemplateBuilder restTemplateBuilder,
             @Value("${mercadopago.api.url:https://api.mercadopago.com}") String apiUrl,
             @Value("${mercadopago.access-token:}") String accessToken) {
+        if (accessToken.isBlank()) {
+            throw new IllegalStateException("MP_ACCESS_TOKEN must be set to look up payments");
+        }
         // Mercado Pago espera la respuesta del webhook hasta 22 segundos: los timeouts tienen que entrar ahí.
         this.restTemplate = restTemplateBuilder
                 .setConnectTimeout(Duration.ofSeconds(3))

@@ -14,12 +14,18 @@ import java.util.Map;
 @Service
 public class WebhookSignatureVerifier {
 
+    /** Fue el valor por defecto y está en el historial del repo: cualquiera podría firmar con él. */
+    private static final String PUBLISHED_PLACEHOLDER = "placeholder_secret";
+
     private final String webhookSecret;
     private final ObjectMapper objectMapper;
 
     public WebhookSignatureVerifier(
-            @Value("${mercadopago.webhook.secret:placeholder_secret}") String webhookSecret,
+            @Value("${mercadopago.webhook.secret:}") String webhookSecret,
             ObjectMapper objectMapper) {
+        if (webhookSecret.isBlank() || PUBLISHED_PLACEHOLDER.equals(webhookSecret)) {
+            throw new IllegalStateException("MP_WEBHOOK_SECRET must be set to the real webhook secret");
+        }
         this.webhookSecret = webhookSecret;
         this.objectMapper = objectMapper;
     }
