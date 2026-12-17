@@ -6,6 +6,8 @@ import com.ratchet.reservation.controller.HoldRequest;
 import com.ratchet.reservation.repository.HoldRepository;
 import com.ratchet.reservation.service.HoldService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -51,5 +53,28 @@ class HoldControllerExceptionTest {
                 .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error").value("El recurso está siendo modificado, intentá de nuevo"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"ttlMinutes\": -5", "\"ttlMinutes\": 0", "\"ttlMinutes\": 61", "\"ttlMinutes\": 2147483647", "\"other\": 1"})
+    void testTtlOutsideOneToSixtyMinutesReturns400(String ttl) throws Exception {
+        postHold("{\"resourceId\": \"" + UUID.randomUUID() + "\", " + ttl + "}").andExpect(status().isBadRequest());
+
+        Mockito.verifyNoInteractions(holdService);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 60})
+    void testTtlLimitsAreAccepted(int ttlMinutes) throws Exception {
+        UUID resourceId = UUID.randomUUID();
+        Mockito.when(holdService.hold(resourceId, "user-A", Duration.ofMinutes(ttlMinutes))).thenReturn(UUID.randomUUID());
+
+        postHold("{\"resourceId\": \"" + resourceId + "\", \"ttlMinutes\": " + ttlMinutes + "}").andExpect(status().isOk());
+    }
+    private org.springframework.test.web.servlet.ResultActions postHold(String body) throws Exception {
+        return mockMvc.perform(post("/holds")
+                .with(jwt().jwt(jwt -> jwt.subject("user-A")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body));
     }
 }

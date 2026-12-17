@@ -19,6 +19,9 @@ import java.util.UUID;
 @RequestMapping("/holds")
 public class HoldController {
 
+    private static final int MIN_TTL_MINUTES = 1;
+    private static final int MAX_TTL_MINUTES = 60;
+
     private final HoldService holdService;
     private final HoldRepository holdRepository;
 
@@ -29,6 +32,10 @@ public class HoldController {
 
     @PostMapping
     public ResponseEntity<?> createHold(@RequestBody HoldRequest request, @AuthenticationPrincipal Jwt jwt) {
+        if (request.ttlMinutes() < MIN_TTL_MINUTES || request.ttlMinutes() > MAX_TTL_MINUTES) {
+            return ResponseEntity.badRequest().body(Map.of("error",
+                    "ttlMinutes must be between " + MIN_TTL_MINUTES + " and " + MAX_TTL_MINUTES));
+        }
         String holderRef = jwt.getSubject();
         UUID holdId = holdService.hold(request.resourceId(), holderRef, Duration.ofMinutes(request.ttlMinutes()));
         return ResponseEntity.ok(Map.of("holdId", holdId));
