@@ -6,6 +6,9 @@ import com.ratchet.payment.repository.PaymentEventRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -13,6 +16,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.client.ResourceAccessException;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -30,6 +34,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.ratchet.payment.service.MercadoPagoPayment;
+import com.ratchet.payment.service.MercadoPagoPaymentClient;
 import com.ratchet.payment.service.ReservationConfirmationClient;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.mockito.Mockito;
@@ -60,6 +66,9 @@ class PaymentWebhookIntegrationTest {
     @MockBean
     private ReservationConfirmationClient confirmationClient;
 
+    @MockBean
+    private MercadoPagoPaymentClient mercadoPagoClient;
+
     @BeforeEach
     void setUp() {
         paymentEventRepository.deleteAll();
@@ -68,6 +77,30 @@ class PaymentWebhookIntegrationTest {
     @AfterEach
     void tearDown() {
         paymentEventRepository.deleteAll();
+    }
+
+    /** Notificación con la forma real: trae el id del pago, pero no su estado ni la reserva. */
+    private static String notification(String paymentId) {
+        return "{\"id\": 12345, \"type\": \"payment\", \"action\": \"payment.updated\", \"data\": {\"id\": \"" + paymentId + "\"}}";
+    }
+
+    private void mercadoPagoAnswers(String paymentId, String status, String externalReference) {
+        Mockito.doReturn(new MercadoPagoPayment(status, externalReference))
+                .when(mercadoPagoClient).getPayment(paymentId);
+    }
+
+    private void sendSigned(String paymentId, String payload) throws Exception {
+        String ts = String.valueOf(System.currentTimeMillis());
+        mockMvc.perform(post("/webhooks/mercadopago")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(payload)
+                .header("x-signature", generateSignature(paymentId, "req-" + paymentId, ts, "test_secret"))
+                .header("x-request-id", "req-" + paymentId))
+                .andExpect(status().isOk());
+    }
+
+    private PaymentEventStatus statusOf(String paymentId) {
+        return paymentEventRepository.findByExternalEventId(paymentId).orElseThrow().getStatus();
     }
 
     private String generateSignature(String dataId, String requestId, String ts, String secret) throws Exception {
@@ -85,7 +118,7 @@ class PaymentWebhookIntegrationTest {
 
     @Test
     void shouldReturn401WhenSignatureIsInvalid() throws Exception {
-        String payload = "{\"data\": {\"id\": \"evt-123\"}}";
+        String payload = notification("evt-123");
         String invalidSignature = "ts=123,v1=invalidhash";
 
         mockMvc.perform(post("/webhooks/mercadopago")
@@ -100,7 +133,7 @@ class PaymentWebhookIntegrationTest {
 
     @Test
     void shouldReturn401WhenTimestampIsTooOld() throws Exception {
-        String payload = "{\"data\": {\"id\": \"evt-old-ts\"}}";
+        String payload = notification("evt-old-ts");
         // 6 minutes in the past
         String oldTs = String.valueOf(System.currentTimeMillis() - (6 * 60 * 1000));
         String reqId = "req-old-ts";
@@ -118,7 +151,7 @@ class PaymentWebhookIntegrationTest {
 
     @Test
     void shouldReturn401WhenTimestampIsInTheFuture() throws Exception {
-        String payload = "{\"data\": {\"id\": \"evt-future-ts\"}}";
+        String payload = notification("evt-future-ts");
         // 6 minutes in the future
         String futureTs = String.valueOf(System.currentTimeMillis() + (6 * 60 * 1000));
         String reqId = "req-future-ts";
@@ -137,7 +170,8 @@ class PaymentWebhookIntegrationTest {
     @Test
     void shouldCreatePaymentEventWhenSignatureIsValidAndProcessIt() throws Exception {
         String extRef = UUID.randomUUID().toString();
-        String payload = "{\"data\": {\"id\": \"evt-valid-1\", \"external_reference\": \"" + extRef + "\"}}";
+        String payload = notification("evt-valid-1");
+        mercadoPagoAnswers("evt-valid-1", "approved", extRef);
         String ts = String.valueOf(System.currentTimeMillis());
         String reqId = "req-valid-1";
         String validSignature = generateSignature("evt-valid-1", reqId, ts, "test_secret");
@@ -164,7 +198,8 @@ class PaymentWebhookIntegrationTest {
     @Test
     void shouldReturn200AndNotDuplicateWhenEventAlreadyExists() throws Exception {
         // First request
-        String payload = "{\"data\": {\"id\": \"evt-dup-1\"}}";
+        String payload = notification("evt-dup-1");
+        mercadoPagoAnswers("evt-dup-1", "approved", null);
         String ts = String.valueOf(System.currentTimeMillis());
         String reqId = "req-dup-1";
         String validSignature = generateSignature("evt-dup-1", reqId, ts, "test_secret");
@@ -192,7 +227,8 @@ class PaymentWebhookIntegrationTest {
 
     @Test
     void shouldHandleConcurrentRequestsViaDatabaseConstraint() throws Exception {
-        String payload = "{\"data\": {\"id\": \"evt-concurrent\"}}";
+        String payload = notification("evt-concurrent");
+        mercadoPagoAnswers("evt-concurrent", "approved", null);
         String ts = String.valueOf(System.currentTimeMillis());
         String reqId = "req-concurrent";
         String validSignature = generateSignature("evt-concurrent", reqId, ts, "test_secret");
@@ -234,7 +270,8 @@ class PaymentWebhookIntegrationTest {
     @Test
     void shouldLeaveEventInReceivedWhenServiceIsUnavailableAndSchedulerShouldRetry() throws Exception {
         String extRef = UUID.randomUUID().toString();
-        String payload = "{\"data\": {\"id\": \"evt-unavailable\", \"external_reference\": \"" + extRef + "\"}}";
+        String payload = notification("evt-unavailable");
+        mercadoPagoAnswers("evt-unavailable", "approved", extRef);
         String ts = String.valueOf(System.currentTimeMillis());
         String reqId = "req-unavailable";
         String validSignature = generateSignature("evt-unavailable", reqId, ts, "test_secret");
@@ -272,7 +309,8 @@ class PaymentWebhookIntegrationTest {
     @Test
     void shouldMarkEventAsFailedWhenBusinessRuleFails() throws Exception {
         String extRef = UUID.randomUUID().toString();
-        String payload = "{\"data\": {\"id\": \"evt-failed\", \"external_reference\": \"" + extRef + "\"}}";
+        String payload = notification("evt-failed");
+        mercadoPagoAnswers("evt-failed", "approved", extRef);
         String ts = String.valueOf(System.currentTimeMillis());
         String reqId = "req-failed";
         String validSignature = generateSignature("evt-failed", reqId, ts, "test_secret");
@@ -298,7 +336,8 @@ class PaymentWebhookIntegrationTest {
 
     @Test
     void shouldMarkEventAsFailedWhenHoldIdIsNull() throws Exception {
-        String payload = "{\"data\": {\"id\": \"evt-nohold\"}}"; // no external_reference
+        String payload = notification("evt-nohold");
+        mercadoPagoAnswers("evt-nohold", "approved", null); // no external_reference
         String ts = String.valueOf(System.currentTimeMillis());
         String reqId = "req-nohold";
         String validSignature = generateSignature("evt-nohold", reqId, ts, "test_secret");
@@ -316,9 +355,11 @@ class PaymentWebhookIntegrationTest {
     }
 
     @Test
+    @Timeout(20)
     void shouldHandleConcurrentConfirmationGracefully() throws Exception {
         String extRef = UUID.randomUUID().toString();
-        String payload = "{\"data\": {\"id\": \"evt-race\", \"external_reference\": \"" + extRef + "\"}}";
+        String payload = notification("evt-race");
+        mercadoPagoAnswers("evt-race", "approved", extRef);
         String ts = String.valueOf(System.currentTimeMillis());
         String reqId = "req-race";
         String validSignature = generateSignature("evt-race", reqId, ts, "test_secret");
@@ -370,5 +411,68 @@ class PaymentWebhookIntegrationTest {
         PaymentEvent updatedEvent = paymentEventRepository.findByExternalEventId("evt-race").orElseThrow();
         assertThat(updatedEvent.getStatus()).isEqualTo(PaymentEventStatus.PROCESSED);
         executor.shutdown();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"rejected", "cancelled", "refunded", "charged_back"})
+    void shouldNotConfirmAPaymentThatWillNeverBeApproved(String mpStatus) throws Exception {
+        mercadoPagoAnswers("700", mpStatus, UUID.randomUUID().toString());
+
+        sendSigned("700", notification("700"));
+
+        Mockito.verify(confirmationClient, Mockito.never()).confirmHold(Mockito.any());
+        assertThat(statusOf("700")).isEqualTo(PaymentEventStatus.FAILED);
+    }
+
+    @Test
+    void shouldWaitForAPendingPaymentAndConfirmItWhenTheUpdateArrives() throws Exception {
+        UUID holdId = UUID.randomUUID();
+        Mockito.when(confirmationClient.confirmHold(holdId))
+               .thenReturn(com.ratchet.payment.service.ConfirmationResult.SUCCESS);
+
+        mercadoPagoAnswers("701", "pending", holdId.toString());
+        sendSigned("701", notification("701"));
+        Mockito.verify(confirmationClient, Mockito.never()).confirmHold(Mockito.any());
+        assertThat(statusOf("701")).isEqualTo(PaymentEventStatus.RECEIVED);
+
+        mercadoPagoAnswers("701", "approved", holdId.toString());
+        sendSigned("701", notification("701"));
+        Mockito.verify(confirmationClient).confirmHold(holdId);
+        assertThat(statusOf("701")).isEqualTo(PaymentEventStatus.PROCESSED);
+    }
+
+    @Test
+    void shouldIgnoreStatusAndReferenceWrittenInTheUnsignedBody() throws Exception {
+        UUID forged = UUID.randomUUID();
+        mercadoPagoAnswers("702", "rejected", UUID.randomUUID().toString());
+
+        sendSigned("702", "{\"type\": \"payment\", \"data\": {\"id\": \"702\", \"status\": \"approved\", "
+                + "\"external_reference\": \"" + forged + "\"}}");
+
+        Mockito.verify(confirmationClient, Mockito.never()).confirmHold(Mockito.any());
+        assertThat(statusOf("702")).isEqualTo(PaymentEventStatus.FAILED);
+    }
+
+    @Test
+    void shouldIgnoreNotificationsThatAreNotPayments() throws Exception {
+        sendSigned("703", "{\"type\": \"merchant_order\", \"data\": {\"id\": \"703\"}}");
+
+        Mockito.verifyNoInteractions(mercadoPagoClient, confirmationClient);
+        assertThat(paymentEventRepository.findAll()).isEmpty();
+    }
+
+    @Test
+    void shouldRetryFromTheSchedulerWhenMercadoPagoIsDown() throws Exception {
+        UUID holdId = UUID.randomUUID();
+        Mockito.when(confirmationClient.confirmHold(holdId))
+               .thenReturn(com.ratchet.payment.service.ConfirmationResult.SUCCESS);
+        Mockito.doThrow(new ResourceAccessException("timeout")).when(mercadoPagoClient).getPayment("704");
+
+        sendSigned("704", notification("704"));
+        assertThat(statusOf("704")).isEqualTo(PaymentEventStatus.RECEIVED);
+
+        mercadoPagoAnswers("704", "approved", holdId.toString());
+        scheduler.reconcilePendingPayments();
+        assertThat(statusOf("704")).isEqualTo(PaymentEventStatus.PROCESSED);
     }
 }

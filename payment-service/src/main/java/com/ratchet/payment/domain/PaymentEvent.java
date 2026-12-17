@@ -64,6 +64,10 @@ public class PaymentEvent {
         return receivedAt;
     }
 
+    public void setHoldId(UUID holdId) {
+        this.holdId = holdId;
+    }
+
     public void setStatus(PaymentEventStatus status) {
         this.status = status;
     }
