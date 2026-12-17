@@ -30,7 +30,7 @@ public class ReservationConfirmationClient {
         this.restTemplate = restTemplateBuilder
                 .setConnectTimeout(Duration.ofSeconds(5))
                 .setReadTimeout(Duration.ofSeconds(5))
-                .defaultHeader("X-Internal-Token", internalToken)
+                .defaultHeader("X-Ratchet-Service-Token", internalToken)
                 .build();
         this.reservationServiceUrl = reservationServiceUrl;
     }

@@ -31,7 +31,7 @@ The services refuse to start without these environment variables. Never commit t
 
 | Variable | Used by | Purpose |
 | --- | --- | --- |
-| `INTERNAL_AUTH_TOKEN` | reservation, payment | Shared secret for `/internal/**`, sent as `X-Internal-Token`. Use the same value in both. |
+| `INTERNAL_AUTH_TOKEN` | reservation, payment | Shared secret for `/internal/**`, sent as `X-Ratchet-Service-Token`. Use the same value in both, and in any other caller such as Keystone. |
 | `MP_WEBHOOK_SECRET` | payment | Verifies the webhook signature. |
 | `MP_ACCESS_TOKEN` | payment | Looks payments up in the Mercado Pago API. |
 

@@ -117,7 +117,7 @@ class InternalEndpointsTest {
 
     private static HttpHeaders withToken(String token) {
         HttpHeaders headers = new HttpHeaders();
-        headers.set("X-Internal-Token", token);
+        headers.set("X-Ratchet-Service-Token", token);
         return headers;
     }
 

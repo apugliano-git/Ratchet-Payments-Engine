@@ -31,7 +31,7 @@ class ReservationConfirmationClientTest {
 
         server.expect(requestTo("http://localhost:8082/internal/holds/" + holdId + "/confirm"))
                 .andExpect(method(POST))
-                .andExpect(header("X-Internal-Token", "test-internal-token"))
+                .andExpect(header("X-Ratchet-Service-Token", "test-internal-token"))
                 .andRespond(withSuccess());
 
         assertThat(client.confirmHold(holdId)).isEqualTo(ConfirmationResult.SUCCESS);

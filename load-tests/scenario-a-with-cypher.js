@@ -28,7 +28,7 @@ export function setup() {
     const resourceParams = {
         headers: {
             'Content-Type': 'application/json',
-            'X-Internal-Token': __ENV.INTERNAL_AUTH_TOKEN || ''
+            'X-Ratchet-Service-Token': __ENV.INTERNAL_AUTH_TOKEN || ''
         }
     };
     const resourceRes = http.post('http://localhost:8082/internal/resources', resourcePayload, resourceParams);

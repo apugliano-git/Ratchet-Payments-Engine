@@ -13,7 +13,7 @@ import java.security.MessageDigest;
 /** Deja pasar solo a otros servicios de Ratchet, que comparten un token con este. */
 class InternalTokenFilter extends OncePerRequestFilter {
 
-    static final String HEADER = "X-Internal-Token";
+    static final String HEADER = "X-Ratchet-Service-Token";
 
     private final byte[] expectedToken;
 
